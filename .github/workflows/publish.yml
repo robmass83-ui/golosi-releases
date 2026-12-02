@@ -1,0 +1,41 @@
+# Riceve l'APK dalla CI del repository privato (ramo temporaneo "incoming"),
+# crea la Release pubblica che l'app legge per gli aggiornamenti, poi cancella il ramo.
+name: Pubblica release
+
+on:
+  push:
+    branches: [incoming]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: incoming
+      - name: Crea la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VER=$(jq -r .version release.json)
+          [ -n "$VER" ] && [ "$VER" != "null" ] || { echo "::error::release.json senza versione"; exit 1; }
+          jq -r .notes release.json > notes.md
+          APK="golosi-$VER.apk"
+          mv golosi.apk "$APK"
+          if gh release view "v$VER" >/dev/null 2>&1; then
+            gh release upload "v$VER" "$APK" --clobber
+            gh release edit "v$VER" --notes-file notes.md --latest
+          else
+            gh release create "v$VER" "$APK" --target main --title "Golosi $VER" --notes-file notes.md --latest
+          fi
+      - name: Cancella il ramo temporaneo
+        if: always()
+        run: git push origin --delete incoming || true
